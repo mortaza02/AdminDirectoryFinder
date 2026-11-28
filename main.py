@@ -6,6 +6,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.progress import Progress, BarColumn, TextColumn
 from time import sleep
+
 os.system("clear" if os.name == "posix" else "cls")
 
 console = Console()
@@ -22,20 +23,6 @@ logo = """
 
 console.print(Panel.fit(logo, style="bold cyan", title="[bold yellow]Tausif's Tool"))
 
-while True:
-    user_input = console.input("[bold cyan]Enter URLs (comma-separated for multiple domain) : [/]").strip()
-
-    if not user_input:
-        console.print("[red]Error: Please enter at least one valid URL.[/]")
-        continue
-
-    urls = [url.strip().rstrip("/") for url in user_input.split(",") if url.strip()]
-
-    urls = [("http://" + url) if not url.startswith("http") else url for url in urls]
-
-    if urls:
-        break
-
 dir_file = "directory.txt"
 if not os.path.exists(dir_file):
     console.print("[bold red]Error: directory.txt not found![/]")
@@ -45,54 +32,97 @@ with open(dir_file, "r") as f:
     directories = [line.strip().lstrip("/") for line in f.readlines() if line.strip()]
 
 total_dirs = len(directories)
-console.print(f"\n[bold green]Total Directories to Scan:[/] {total_dirs} per URL\n")
 
-num_threads = 10  
-queue = Queue()
 
-with Progress(
-    TextColumn("[bold yellow]{task.percentage:>3.0f}%[/]"),
-    BarColumn(),
-    TextColumn("[cyan]{task.completed}/{task.total} Scanned[/]"),
-    console=console
-) as progress:
+def get_urls():
+    """Ask for URLs until valid or user quits."""
+    while True:
+        user_input = console.input(
+            "[bold cyan]Enter URLs (comma-separated) or 'q' to quit: [/]"
+        ).strip()
 
-    task = progress.add_task("Scanning", total=total_dirs * len(urls))
+        if user_input.lower() in ("q", "quit", "exit"):
+            return None
 
-    def scan_directory():
-        while not queue.empty():
-            target_url, directory = queue.get()
-            full_url = f"{target_url}/{directory}" 
+        if not user_input:
+            console.print("[red]Error: Please enter at least one valid URL.[/]")
+            continue
 
-            try:
-                response = requests.get(full_url, timeout=5, allow_redirects=False)
-                status_code = response.status_code
+        urls = [url.strip().rstrip("/") for url in user_input.split(",") if url.strip()]
+        urls = [("http://" + url) if not url.startswith("http") else url for url in urls]
 
-                if status_code in [301, 302]:
-                    console.print(f"[bold green][{status_code}][/] {full_url}")
-                elif status_code == 200:
-                    console.print(f"[bold white][{status_code}][/] {full_url}")
-                elif status_code != 404:
-                    console.print(f"[bold red][{status_code}][/] {full_url}")
+        if urls:
+            return urls
 
-            except requests.exceptions.RequestException:
-                console.print(f"[bold red][ERROR][/] Failed to connect: {full_url}")
 
-            progress.update(task, advance=1)
-            sleep(0.1) 
-            queue.task_done()
+def run_scan(urls):
+    """Run one full scan cycle for the given list of URLs."""
+    console.print(f"\n[bold green]Total Directories to Scan:[/] {total_dirs} per URL\n")
 
-    for url in urls:
-        for directory in directories:
-            queue.put((url, directory))
+    queue = Queue()
+    num_threads = 10
 
-    threads = []
-    for _ in range(num_threads):
-        t = threading.Thread(target=scan_directory)
-        t.start()
-        threads.append(t)
+    with Progress(
+        TextColumn("[bold yellow]{task.percentage:>3.0f}%[/]"),
+        BarColumn(),
+        TextColumn("[cyan]{task.completed}/{task.total} Scanned[/]"),
+        console=console,
+    ) as progress:
 
-    for t in threads:
-        t.join()
+        task = progress.add_task("Scanning", total=total_dirs * len(urls))
 
-console.print("\n[bold green]Scanning Complete![/]")
+        def scan_directory():
+            while not queue.empty():
+                target_url, directory = queue.get()
+                full_url = f"{target_url}/{directory}"
+
+                try:
+                    response = requests.get(full_url, timeout=5, allow_redirects=False)
+                    status_code = response.status_code
+
+                    if status_code in [301, 302]:
+                        console.print(f"[bold green][{status_code}][/] {full_url}")
+                    elif status_code == 200:
+                        console.print(f"[bold white][{status_code}][/] {full_url}")
+                    elif status_code != 404:
+                        console.print(f"[bold red][{status_code}][/] {full_url}")
+
+                except requests.exceptions.RequestException:
+                    console.print(f"[bold red][ERROR][/] Failed to connect: {full_url}")
+
+                progress.update(task, advance=1)
+                sleep(0.1)
+                queue.task_done()
+
+        for url in urls:
+            for directory in directories:
+                queue.put((url, directory))
+
+        threads = []
+        for _ in range(num_threads):
+            t = threading.Thread(target=scan_directory)
+            t.start()
+            threads.append(t)
+
+        for t in threads:
+            t.join()
+
+
+if __name__ == "__main__":
+    while True:
+        urls = get_urls()
+        if urls is None:
+            console.print("\n[bold yellow]Exiting. Goodbye, boss man![/]")
+            break
+
+        try:
+            run_scan(urls)
+        except KeyboardInterrupt:
+            console.print("\n[bold red]Scan interrupted by user.[/]")
+            continue
+        except Exception as e:
+            console.print(f"[bold red]Unexpected error:[/] {e}")
+            continue
+
+        console.print("\n[bold green]Scanning Complete![/]")
+        console.print("[bold cyan]Ready for the next target...[/]\n")
