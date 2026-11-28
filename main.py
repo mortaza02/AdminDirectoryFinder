@@ -7,6 +7,12 @@ from rich.panel import Panel
 from rich.progress import Progress, BarColumn, TextColumn
 from time import sleep
 
+# --- arrow key / history support (Termux-friendly) ---
+try:
+    import readline
+except ImportError:
+    readline = None
+
 os.system("clear" if os.name == "posix" else "cls")
 
 console = Console()
@@ -23,6 +29,15 @@ logo = """
 
 console.print(Panel.fit(logo, style="bold cyan", title="[bold yellow]Tausif's Tool"))
 
+# --- history file setup ---
+HISTORY_FILE = os.path.expanduser("~/.adminfinder_history")
+if readline:
+    try:
+        readline.read_history_file(HISTORY_FILE)
+    except FileNotFoundError:
+        pass
+    readline.set_history_length(200)
+
 dir_file = "directory.txt"
 if not os.path.exists(dir_file):
     console.print("[bold red]Error: directory.txt not found![/]")
@@ -35,11 +50,12 @@ total_dirs = len(directories)
 
 
 def get_urls():
-    """Ask for URLs until valid or user quits."""
+    """Prompt for URLs; arrow up/down scrolls history."""
     while True:
-        user_input = console.input(
-            "[bold cyan]Enter URLs (comma-separated) or 'q' to quit: [/]"
-        ).strip()
+        try:
+            user_input = input("Enter URLs (comma-separated) or 'q' to quit: ").strip()
+        except (KeyboardInterrupt, EOFError):
+            return None
 
         if user_input.lower() in ("q", "quit", "exit"):
             return None
@@ -56,7 +72,7 @@ def get_urls():
 
 
 def run_scan(urls):
-    """Run one full scan cycle for the given list of URLs."""
+    """Run one full scan cycle."""
     console.print(f"\n[bold green]Total Directories to Scan:[/] {total_dirs} per URL\n")
 
     queue = Queue()
@@ -108,21 +124,32 @@ def run_scan(urls):
             t.join()
 
 
-if __name__ == "__main__":
-    while True:
-        urls = get_urls()
-        if urls is None:
-            console.print("\n[bold yellow]Exiting. Goodbye, boss man![/]")
-            break
-
+def save_history():
+    if readline:
         try:
-            run_scan(urls)
-        except KeyboardInterrupt:
-            console.print("\n[bold red]Scan interrupted by user.[/]")
-            continue
-        except Exception as e:
-            console.print(f"[bold red]Unexpected error:[/] {e}")
-            continue
+            readline.write_history_file(HISTORY_FILE)
+        except Exception:
+            pass
 
-        console.print("\n[bold green]Scanning Complete![/]")
-        console.print("[bold cyan]Ready for the next target...[/]\n")
+
+if __name__ == "__main__":
+    try:
+        while True:
+            urls = get_urls()
+            if urls is None:
+                console.print("\n[bold yellow]Exiting. Goodbye, boss man![/]")
+                break
+
+            try:
+                run_scan(urls)
+            except KeyboardInterrupt:
+                console.print("\n[bold red]Scan interrupted by user.[/]")
+                continue
+            except Exception as e:
+                console.print(f"[bold red]Unexpected error:[/] {e}")
+                continue
+
+            console.print("\n[bold green]Scanning Complete![/]")
+            console.print("[bold cyan]Ready for the next target...[/]\n")
+    finally:
+        save_history()
